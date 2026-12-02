@@ -3,6 +3,7 @@ import path from "node:path";
 import { MAP_FILE, parseMap } from "@codual/constellation-core";
 import { describe, expect, it } from "vitest";
 import { type ExploreOptions, explore } from "../src/explore.js";
+import type { Person } from "../src/person.js";
 import { formatSummary } from "../src/summary.js";
 import { TOOL_NAMES } from "../src/tools.js";
 import { AT_TEN, fakeApp, NO_WAIT, splashPicture, TABLES, tempFolder } from "./helpers/fake-app.js";
@@ -118,6 +119,62 @@ describe("explore with a scripted agent over the MCP server", () => {
     expect(result.stop).toEqual({ kind: "sign-in" });
     expect(transcript).toBeUndefined();
     expect(result.map.screens).toHaveLength(1);
+  });
+
+  it("passes the agent's one-line question to the person and returns their answer", async () => {
+    const person: Person = { signIn: async () => "stop", ask: async () => "Use the guest plan." };
+    const { transcript } = await scriptedRun(
+      [
+        { tool: "ask", args: { question: "Which plan should I pick?" } },
+        { tool: "ask", args: { question: "Which plan?\u001b[2J" } },
+        { tool: "done", args: { reason: "blocked: nothing else" } },
+      ],
+      { person },
+    );
+    expect(transcript?.answers[0]).toMatchObject({ text: "The person answered: Use the guest plan." });
+    expect(transcript?.answers[1]?.isError).toBe(true);
+  });
+
+  it("records the launch screen before the person signs in, leading to the sign-in screen", async () => {
+    const app = fakeApp(TABLES, "signIn", await splashPicture());
+    const person: Person = {
+      signIn: async () => {
+        app.show("home");
+        return "signed-in";
+      },
+      ask: async () => "",
+    };
+    const { result } = await scriptedRun([{ tool: "done", args: { reason: "blocked: nothing else" } }], {
+      app,
+      person,
+    });
+    const names = new Map(result.map.screens.map((screen) => [screen.id, screen.name]));
+    expect(
+      result.map.links.map(({ from, to, trigger }) => [names.get(from), names.get(to), trigger]),
+    ).toEqual([
+      ["Splash", "Sign in", "App opens"],
+      ["Sign in", "Tables", "Sign in yourself"],
+    ]);
+  });
+
+  it("keeps the map found so far when stopped while waiting for the person to sign in", async () => {
+    const stop = new AbortController();
+    const person: Person = {
+      signIn: (signal) =>
+        new Promise((resolve) => {
+          signal.addEventListener("abort", () => resolve("stop"));
+          stop.abort();
+        }),
+      ask: async () => "",
+    };
+    const { result, mapFolder } = await scriptedRun(JOIN_AND_BACK, {
+      app: fakeApp(TABLES, "signIn"),
+      person,
+      signal: stop.signal,
+    });
+    expect(result.stop).toEqual({ kind: "interrupted" });
+    const saved = parseMap(await readFile(path.join(mapFolder, MAP_FILE), "utf8"));
+    expect(saved.screens.map((screen) => screen.name)).toEqual(["Sign in"]);
   });
 
   it("stops at the time limit", async () => {
