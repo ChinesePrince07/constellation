@@ -1,14 +1,19 @@
 import {
+  type CodeCoverage,
   coverageText,
   groupBy,
+  LOOKS_NEXT_TIME,
   linkInCode,
+  missingText,
   type Screen,
   type Source,
   screenLabel,
-  viewTitle,
 } from "@codual/constellation-core";
 import type { CheckResult } from "./check.js";
 import type { ScreenMatch } from "./match.js";
+
+/** More areas than this make the line hard to read; the map page lists every screen. */
+const SHOWN_AREAS = 8;
 
 /** What the check found, for the user: each screen's view, the links found in the code, the screens not reached. */
 export function formatCheck({ map, matches, skippedLinks }: CheckResult): string {
@@ -22,16 +27,7 @@ export function formatCheck({ map, matches, skippedLinks }: CheckResult): string
     lines.push(`Left out ${skippedLinks} links the code opens in a way Constellation doesn't read yet.`);
   const code = map.code;
   // A UIKit app's code has no SwiftUI screens to count yet, so there's no count to give.
-  if (code !== undefined && code.views > 0) {
-    lines.push(`${coverageText(code)}.`);
-    if (code.unreached.length > 0) lines.push("Not reached yet:");
-    for (const view of code.unreached) {
-      const openers = view.openedFrom.map((opener) => `${opener.opening} from ${opener.view}`).join(", ");
-      lines.push(
-        `  ${viewTitle(view.view)}, ${at(view.source)} (${openers || "no link to it found in the code"})`,
-      );
-    }
-  }
+  if (code !== undefined && code.views > 0) lines.push(coverageLine(code));
   return lines.join("\n");
 }
 
@@ -52,6 +48,12 @@ function matchLine(match: ScreenMatch): string {
   if (match.kind === "unsure") return `  ${screenLabel(screen)}: not sure (maybe ${view.name}, ${sureness})`;
   const how = match.by === "viewController" ? "by its view controller" : sureness;
   return `  ${screenLabel(screen)}: ${view.name}, ${at(view.source)} (${how})`;
+}
+
+/** What the map still lacks of the code's screens, by area, and that the next exploration looks for them. */
+function coverageLine(code: CodeCoverage): string {
+  if (code.unreached.length === 0) return `${coverageText(code)}.`;
+  return `${missingText(code, SHOWN_AREAS)} ${LOOKS_NEXT_TIME} Counts SwiftUI screens so far.`;
 }
 
 /** A UIKit screen's view controller not found in the code is named, so it can be looked for. */
